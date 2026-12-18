@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#07140d">
+<title>AI VISION</title>
+<style>
+:root{--bg:#06110b;--panel:#0b1c12;--line:#1b7042;--green:#49f08a;--muted:#9bb9a6;--red:#ff625e}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% 0,#10351f,#06110b 55%);color:#d9ffe6;font-family:system-ui,Arial,sans-serif}
+header{padding:15px 16px 10px;border-bottom:1px solid #174a2d;display:flex;justify-content:space-between;align-items:center}
+h1{font-size:21px;letter-spacing:2px;color:var(--green);margin:0}.sub{font-size:10px;color:var(--muted);letter-spacing:1px}
+.status{font-size:11px;color:var(--green);border:1px solid #247a49;border-radius:20px;padding:5px 9px}
+main{padding:12px;max-width:760px;margin:auto}.screen{position:relative;background:#020805;border:1px solid #23633d;border-radius:13px;overflow:hidden;aspect-ratio:4/5;max-height:68vh}
+video,canvas{position:absolute;width:100%;height:100%;inset:0;object-fit:cover;transform:scaleX(-1)}
+canvas{pointer-events:none}.placeholder{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#83b995;padding:20px;font-size:14px}
+.hud{position:absolute;z-index:2;top:9px;right:9px;left:9px;display:flex;justify-content:space-between;font-size:10px;color:#9effbd;text-shadow:0 1px 3px #000}
+.bottomhud{position:absolute;bottom:9px;right:9px;left:9px;display:flex;justify-content:space-between;font-size:10px;color:#a7ffc2;text-shadow:0 1px 3px #000}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:11px 0}
+.metric,.tool{background:linear-gradient(145deg,#10271a,#09150e);border:1px solid #205d38;border-radius:10px;padding:10px;text-align:center}
+.metric b{display:block;color:var(--green);font-size:18px}.metric span{font-size:10px;color:var(--muted)}
+.controls{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
+button{border:1px solid #2a9858;background:#10291b;color:#baffd0;border-radius:10px;padding:13px 8px;font-size:14px;font-weight:700}
+button.primary{background:#174d2c;color:#fff}button:disabled{opacity:.45}
+.options{display:flex;gap:12px;flex-wrap:wrap;padding:12px 3px;color:#b6d9c2;font-size:13px}
+.options label{display:flex;align-items:center;gap:5px}
+#message{font-size:12px;color:#a7cbb4;line-height:1.7;margin:10px 2px}
+#archive{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:8px}
+#archive img{width:100%;border:1px solid #286542;border-radius:7px}
+footer{text-align:center;color:#527a60;font-size:10px;padding:18px}
+</style>
+</head>
+<body>
+<header><div><h1>AI VISION</h1><div class="sub">REAL-TIME COMPUTER VISION</div></div><div class="status" id="status">● OFFLINE</div></header>
+<main>
+ <div class="screen">
+  <video id="video" autoplay muted playsinline></video><canvas id="overlay"></canvas>
+  <div class="placeholder" id="placeholder">شغّل الكاميرا حتى يبدأ تحليل الأشخاص وتتبع اليد</div>
+  <div class="hud"><span>CAM 01 · LIVE</span><span id="fps">0 FPS</span></div>
+  <div class="bottomhud"><span id="personText">PERSON: 0</span><span id="handText">HAND: 0</span></div>
+ </div>
+ <div class="metrics">
+  <div class="metric"><b id="persons">0</b><span>الأشخاص</span></div>
+  <div class="metric"><b id="hands">0</b><span>الأيدي</span></div>
+  <div class="metric"><b id="confidence">--</b><span>دقة الكشف</span></div>
+ </div>
+ <div class="controls">
+  <button class="primary" id="start">▶ تشغيل الكاميرا</button>
+  <button id="snap" disabled>◎ SNAP · صورة</button>
+  <button id="record" disabled>● REC · تسجيل</button>
+  <button id="stop" disabled>■ إيقاف الكاميرا</button>
+ </div>
+ <div class="options">
+  <label><input type="checkbox" id="showPeople" checked> كشف الأشخاص</label>
+  <label><input type="checkbox" id="showHands" checked> تتبع اليد</label>
+ </div>
+ <div id="message">عند التشغيل، يحتاج التطبيق إلى اتصال إنترنت أول مرة لتحميل نماذج الذكاء الاصطناعي. المعالجة تتم داخل المتصفح ولا يتم إرسال الفيديو إلى خادم التطبيق.</div>
+ <h3 style="font-size:14px;color:#63e995;margin:16px 2px 7px">ARCHIVE · الصور المحفوظة</h3>
+ <div id="archive"></div>
+</main>
+<footer>AI VISION · نسخة تجريبية أولية</footer>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js"></script>
+<script>
+const video=document.getElementById('video'), canvas=document.getElementById('overlay'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+let stream=null,detector=null,handsModel=null,running=false,recorder=null,chunks=[],lastFrame=0,frames=0,fpsTimer=0;
+const connections=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function msg(t){$('message').textContent=t}
+function resize(){if(!video.videoWidth)return;canvas.width=video.videoWidth;canvas.height=video.videoHeight}
+async function loadModels(){
+ msg('جاري تحميل نماذج الذكاء الاصطناعي... قد يستغرق ذلك بعض الوقت.');
+ await tf.ready();
+ detector=await cocoSsd.load({base:'lite_mobilenet_v2'});
+ handsModel=new Hands({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}`});
+ handsModel.setOptions({maxNumHands:2,modelComplexity:0,minDetectionConfidence:.55,minTrackingConfidence:.5});
+ handsModel.onResults(drawHands);
+ msg('النماذج جاهزة. الكاميرا تعمل والتحليل مباشر.');
+}
+let handResults=null, latestPeople=[];
+function drawHands(results){handResults=results.multiHandLandmarks||[]}
+function draw(){
+ if(!running)return;
+ if(video.readyState>=2){
+  if(canvas.width!==video.videoWidth)resize();
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if($('showPeople').checked&&latestPeople){
+   latestPeople.forEach(p=>{const [x,y,w,h]=p.bbox;ctx.strokeStyle='#ff8b36';ctx.lineWidth=4;ctx.strokeRect(x,y,w,h);ctx.fillStyle='rgba(10,45,22,.8)';ctx.fillRect(x,Math.max(0,y-25),Math.max(100,w),24);ctx.fillStyle='#fff';ctx.font='16px Arial';ctx.fillText(`PERSON ${Math.round(p.score*100)}%`,x+5,Math.max(17,y-7));});
+  }
+  if($('showHands').checked&&handResults){
+   handResults.forEach(points=>{
+    ctx.lineWidth=3;ctx.strokeStyle='#ffb347';ctx.fillStyle='#45ff9a';
+    connections.forEach(([a,b])=>{ctx.beginPath();ctx.moveTo(points[a].x*canvas.width,points[a].y*canvas.height);ctx.lineTo(points[b].x*canvas.width,points[b].y*canvas.height);ctx.stroke()});
+    points.forEach(p=>{ctx.beginPath();ctx.arc(p.x*canvas.width,p.y*canvas.height,4,0,Math.PI*2);ctx.fill()});
+   });
+  }
+ }
+ requestAnimationFrame(draw);
+}
+async function analyze(){
+ if(!running)return;
+ try{
+  if(video.readyState>=2){
+   let count=0,conf=0;
+   if($('showPeople').checked&&detector){
+    const preds=await detector.detect(video);
+    latestPeople=preds.filter(p=>p.class==='person'&&p.score>.45);
+    latestPeople.forEach(p=>{count++;conf=Math.max(conf,p.score)});
+   } else { latestPeople=[]; }
+   }
+   $('persons').textContent=count;$('personText').textContent='PERSON: '+count;
+   $('hands').textContent=handResults?handResults.length:0;$('handText').textContent='HAND: '+(handResults?handResults.length:0);
+   $('confidence').textContent=count?Math.round(conf*100)+'%':'--';
+   if(handsModel&&$('showHands').checked) await handsModel.send({image:video});
+   frames++;const now=performance.now();if(now-fpsTimer>1000){$('fps').textContent=frames+' FPS';frames=0;fpsTimer=now}
+  }
+ }catch(e){console.warn(e)}
+ if(running)setTimeout(analyze,90);
+}
+$('start').onclick=async()=>{
+ $('start').disabled=true;
+ try{
+  if(!navigator.mediaDevices?.getUserMedia)throw new Error('افتح الصفحة عبر HTTPS أو خادم محلي حتى تسمح للمتصفح بالكاميرا.');
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});
+  video.srcObject=stream;await video.play();$('placeholder').style.display='none';
+  await loadModels();running=true;$('status').textContent='● ONLINE';$('status').style.color='#5cff9b';
+  $('snap').disabled=$('record').disabled=$('stop').disabled=false;
+  draw();analyze();
+ }catch(e){$('start').disabled=false;msg('تعذر التشغيل: '+e.message+' تأكد من السماح للكاميرا والإنترنت.')}
+};
+$('stop').onclick=()=>{
+ running=false;if(recorder&&recorder.state==='recording')recorder.stop();
+ if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;
+ ctx.clearRect(0,0,canvas.width,canvas.height);$('placeholder').style.display='grid';
+ $('status').textContent='● OFFLINE';$('snap').disabled=$('record').disabled=$('stop').disabled=true;$('start').disabled=false;
+ msg('تم إيقاف الكاميرا.');
+};
+$('snap').onclick=()=>{
+ if(!stream)return;
+ const c=document.createElement('canvas');c.width=video.videoWidth;c.height=video.videoHeight;
+ const x=c.getContext('2d');x.drawImage(video,0,0);x.drawImage(canvas,0,0);
+ const url=c.toDataURL('image/jpeg',.88);const a=document.createElement('a');a.href=url;a.download='AI-VISION-'+Date.now()+'.jpg';a.click();
+ const img=document.createElement('img');img.src=url;$('archive').prepend(img);
+ msg('تم التقاط الصورة. تم حفظ نسخة في التنزيلات.');
+};
+$('record').onclick=()=>{
+ if(!stream)return;
+ if(recorder&&recorder.state==='recording'){recorder.stop();$('record').textContent='● REC · تسجيل';return}
+ chunks=[];recorder=new MediaRecorder(stream);
+ recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+ recorder.onstop=()=>{const blob=new Blob(chunks,{type:recorder.mimeType||'video/webm'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='AI-VISION-'+Date.now()+'.webm';a.click();$('record').textContent='● REC · تسجيل';msg('تم حفظ التسجيل في التنزيلات.')};
+ recorder.start();$('record').textContent='■ إيقاف التسجيل';
+};
+</script>
+</body></html>
